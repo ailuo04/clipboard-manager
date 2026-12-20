@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -27,6 +28,7 @@ public partial class MainView : Grid
     private bool _menuOpening;
     private bool _recordContextMenuOpen;
     private bool _recordDragInProgress;
+    private bool _historyChangedWhileClosed;
     private Button? _dragCandidate;
     private Button? _draggedButtonAwaitingRelease;
     private Point _dragOrigin;
@@ -64,6 +66,10 @@ public partial class MainView : Grid
         MoreButton.Click += (_, _) => ToggleMoreMenu();
         _menu.Closed += (_, _) => _menuOpening = false;
         HistoryRecords.PreviewKeyDown += OnHistoryRecordsPreviewKeyDown;
+        ((INotifyCollectionChanged)HistoryRecords.Items).CollectionChanged += (_, _) =>
+        {
+            if (!HistoryPopup.IsOpen) _historyChangedWhileClosed = true;
+        };
         HistoryPopup.Closed += (_, _) => { CloseHoverPreview(); CloseMoreMenu(); HistoryToggleButton.IsChecked = false; };
         Capsule.MouseRightButtonUp += (_, args) =>
         {
@@ -161,18 +167,49 @@ public partial class MainView : Grid
         HistoryPopupBorder.MaxHeight = layout.MaxHeight;
         HistoryToggleButton.IsChecked = true;
         HistoryPopup.IsOpen = true;
+        if (_historyChangedWhileClosed)
+        {
+            _historyChangedWhileClosed = false;
+            HistoryRecords.UpdateLayout();
+            FindItemsHost(HistoryRecords)?.SetVerticalOffset(0);
+            HistoryRecords.SelectedIndex = HistoryRecords.Items.Count == 0 ? -1 : 0;
+        }
     }
 
     internal void FocusHistoryRecords()
     {
         if (!HistoryPopup.IsOpen) return;
-        if (HistoryRecords.Items.Count == 0) { HistoryRecords.Focus(); return; }
-        if (HistoryRecords.SelectedIndex < 0) HistoryRecords.SelectedIndex = 0;
-        HistoryRecords.ScrollIntoView(HistoryRecords.SelectedItem);
         HistoryRecords.UpdateLayout();
-        if (HistoryRecords.ItemContainerGenerator.ContainerFromItem(HistoryRecords.SelectedItem) is ListBoxItem item)
-            item.Focus();
-        else HistoryRecords.Focus();
+        // Wheel scrolling leaves selection behind. Focusing that row would scroll it back into view.
+        ListBoxItem? target = null;
+        if (FindItemsHost(HistoryRecords) is { } panel)
+        {
+            foreach (ListBoxItem row in panel.Children)
+            {
+                double top = row.TranslatePoint(new Point(), panel).Y;
+                if (row.ActualHeight == 0 || top < 0 || top + row.ActualHeight > panel.ViewportHeight) continue;
+                target ??= row;
+                if (!row.IsSelected) continue;
+                target = row;
+                break;
+            }
+        }
+        if (target is null)
+        {
+            if (HistoryRecords.Items.Count > 0) HistoryRecords.SelectedIndex = 0;
+            HistoryRecords.Focus();
+            return;
+        }
+        target.IsSelected = true;
+        target.Focus();
+    }
+
+    private static VirtualizingStackPanel? FindItemsHost(DependencyObject element)
+    {
+        if (element is VirtualizingStackPanel { IsItemsHost: true } panel) return panel;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+            if (FindItemsHost(VisualTreeHelper.GetChild(element, i)) is { } host) return host;
+        return null;
     }
 
     private void OnHistoryRecordsPreviewKeyDown(object sender, KeyEventArgs args)

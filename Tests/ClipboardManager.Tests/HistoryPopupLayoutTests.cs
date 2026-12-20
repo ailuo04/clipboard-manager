@@ -46,6 +46,57 @@ public sealed class HistoryPopupLayoutTests(SettingsOverlayWpfFixture wpf)
         }));
     }
 
+    [Theory]
+    [InlineData(0, 791)]
+    [InlineData(40, 0)]
+    [InlineData(40, 159)]
+    [InlineData(5, 159)]
+    [InlineData(40, 159, true)]
+    [InlineData(40, 159, true, false)]
+    public void ReopeningHistoryKeepsPositionUnlessRecordsChanged(int selected, double offset,
+        bool refresh = false, bool focus = true)
+    {
+        wpf.Run(() => WithView(view =>
+        {
+            view.DataContext = CreateContext(100);
+            void Open(bool focusList)
+            {
+                view.ShowHistoryPopup(CapsulePopupPositioning.Calculate(SystemParameters.WorkArea,
+                    new Rect(100, 100, 240, 40), view.MeasureHistoryPopup(300)));
+                PumpLayout(view);
+                if (focusList) view.FocusHistoryRecords();
+                view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            }
+
+            Open(true);
+            var list = view.HistoryRecords;
+            var first = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(0));
+            var scroll = Assert.IsAssignableFrom<IScrollInfo>(VisualTreeHelper.GetParent(first)).ScrollOwner;
+            Assert.Equal(0, scroll.VerticalOffset);
+            list.SelectedIndex = selected;
+            list.ScrollIntoView(list.SelectedItem);
+            PumpLayout(view);
+            ((ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(selected)).Focus();
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            scroll.ScrollToVerticalOffset(offset);
+            PumpLayout(view);
+            double before = scroll.VerticalOffset;
+            Assert.InRange(before, offset - 1, offset + 1);
+
+            view.CloseHistoryPopup();
+            PumpLayout(view);
+            if (refresh) view.DataContext = CreateContext(101);
+            Open(focus);
+
+            Assert.Equal(refresh ? 0 : before, scroll.VerticalOffset, 1);
+            if (refresh) Assert.Equal(0, list.SelectedIndex);
+            else if (selected == 5) Assert.Equal(selected, list.SelectedIndex);
+            var row = Assert.IsType<ListBoxItem>(list.ItemContainerGenerator.ContainerFromIndex(list.SelectedIndex));
+            Rect bounds = row.TransformToAncestor(list).TransformBounds(new Rect(row.RenderSize));
+            Assert.InRange(bounds.Top, 0, list.ActualHeight - row.ActualHeight);
+        }));
+    }
+
     [Fact]
     public void ReopeningAfterEmptyPopupGrowsToFitNewRecords()
     {
